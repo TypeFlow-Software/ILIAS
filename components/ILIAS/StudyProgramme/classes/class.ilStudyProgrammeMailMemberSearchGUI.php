@@ -18,6 +18,9 @@
 
 declare(strict_types=1);
 
+use ILIAS\UI\URLBuilder;
+use ILIAS\UI\URLBuilderToken;
+
 class ilStudyProgrammeMailMemberSearchGUI
 {
     protected ilCtrl $ctrl;
@@ -32,6 +35,9 @@ class ilStudyProgrammeMailMemberSearchGUI
     protected ilPRGPermissionsHelper $permission_helper;
     private ?string $back_target = null;
 
+    protected ?URLBuilder $table_url_builder = null;
+    protected ?URLBuilderToken $table_row_id_token = null;
+
     public function __construct(
         ilCtrl $ctrl,
         ilGlobalTemplateInterface $tpl,
@@ -42,6 +48,10 @@ class ilStudyProgrammeMailMemberSearchGUI
         ilPRGPermissionsHelper $permission_helper,
         protected int $context_prg_obj_id,
         protected ilPRGMessagePrinter $messages,
+        protected ILIAS\UI\Factory $ui_factory,
+        protected ILIAS\UI\Renderer $ui_renderer,
+        protected ILIAS\Data\Factory $data_factory,
+        protected Psr\Http\Message\ServerRequestInterface $request,
     ) {
         $this->ctrl = $ctrl;
         $this->tpl = $tpl;
@@ -102,16 +112,37 @@ class ilStudyProgrammeMailMemberSearchGUI
         }
     }
 
+    protected function initTableURLBuilder(): void
+    {
+        if ($this->table_url_builder !== null) {
+            return;
+        }
+        [$this->table_url_builder, $this->table_row_id_token] = (new URLBuilder(
+            $this->data_factory->uri(ILIAS_HTTP_PATH . '/' . $this->ctrl->getLinkTarget($this, 'view'))
+        ))->acquireParameter(['prg', 'mail'], 'usr_ids');
+    }
+
     protected function showSelectableUsers(): void
     {
         $this->tpl->loadStandardTemplate();
-        $tbl = new ilStudyProgrammeMailMemberSearchTableGUI($this, $this->getRootPrgObjId(), 'showSelectableUsers');
-        $tbl->setData($this->getProcessData());
+        $this->initTableURLBuilder();
+        $table = new ilStudyProgrammeMailMemberSearchTableGUI(
+            $this,
+            $this->getRootPrgObjId(),
+            $this->getProcessData(),
+            $this->ui_factory,
+            $this->data_factory,
+            $this->ctrl,
+            $this->lng,
+            $this->request,
+            $this->table_url_builder,
+            $this->table_row_id_token
+        );
 
-        $this->tpl->setContent($tbl->getHTML());
+        $this->tpl->setContent($this->ui_renderer->render($table->getTable()));
     }
 
-    protected function getProcessData(): array
+    protected function getProcessData(bool $show_foreign_assignment_messages = true): array
     {
         $data = [];
         $usr_ids = [];
@@ -138,6 +169,9 @@ class ilStudyProgrammeMailMemberSearchGUI
         $foreign = $this->messages->getMessageCollection('mails_foreign_assignment');
 
         foreach ($data as $entry) {
+            if (!in_array($entry['user_id'], $allowed_user_ids)) {
+                continue;
+            }
             if ($entry['root_id'] === $this->context_prg_obj_id) {
                 $ret[$entry['user_id']] = $entry;
             } else {
@@ -145,7 +179,7 @@ class ilStudyProgrammeMailMemberSearchGUI
             }
         }
 
-        if ($foreign->hasErrors()) {
+        if ($show_foreign_assignment_messages && $foreign->hasErrors()) {
             $this->messages->showMessages($foreign);
         }
 
@@ -160,14 +194,28 @@ class ilStudyProgrammeMailMemberSearchGUI
 
     protected function retrieveUserIds(): array
     {
-        $user_ids = [];
-        if ($this->http_wrapper->post()->has("user_ids")) {
-            $user_ids = $this->http_wrapper->post()->retrieve(
-                "user_ids",
-                $this->refinery->kindlyTo()->listOf($this->refinery->kindlyTo()->int())
-            );
+        $this->initTableURLBuilder();
+        $parameter = $this->table_row_id_token->getName();
+        if (!$this->http_wrapper->query()->has($parameter)) {
+            return [];
         }
-        return $user_ids;
+
+        $ids = $this->http_wrapper->query()->retrieve(
+            $parameter,
+            $this->refinery->byTrying([
+                $this->refinery->container()->mapValues($this->refinery->kindlyTo()->string()),
+                $this->refinery->always([])
+            ])
+        );
+
+        if ($ids === [ilStudyProgrammeMailMemberSearchTableGUI::ALL_OBJECTS]) {
+            return array_keys($this->getProcessData(false));
+        }
+
+        return array_values(array_intersect(
+            array_map(intval(...), array_filter($ids, ctype_digit(...))),
+            array_keys($this->getProcessData(false))
+        ));
     }
 
     protected function sendMailToSelectedUsers(): bool

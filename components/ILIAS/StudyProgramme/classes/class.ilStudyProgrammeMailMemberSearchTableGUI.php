@@ -18,47 +18,122 @@
 
 declare(strict_types=1);
 
-class ilStudyProgrammeMailMemberSearchTableGUI extends ilTable2GUI
+use ILIAS\Data;
+use ILIAS\Data\Order;
+use ILIAS\Data\Range;
+use ILIAS\UI\Factory as UIFactory;
+use ILIAS\UI\URLBuilder;
+use ILIAS\UI\URLBuilderToken;
+use ILIAS\UI\Component\Table\Data as DataTable;
+use ILIAS\UI\Component\Table\DataRetrieval;
+use ILIAS\UI\Component\Table\DataRowBuilder;
+use Psr\Http\Message\ServerRequestInterface;
+
+class ilStudyProgrammeMailMemberSearchTableGUI implements DataRetrieval
 {
+    public const ALL_OBJECTS = 'ALL_OBJECTS';
+    public const ACTION_SEND_MAIL = 'send_mail';
+
+    protected const SORTABLE_FIELDS = ['login', 'name'];
+
     /**
-     * @inheritdoc
+     * @param array<int, array{user_id: int, login: string, name: string}> $records
      */
-    public function __construct(ilStudyProgrammeMailMemberSearchGUI $parent_obj, int $root_obj_id, string $parent_cmd = "")
-    {
-        global $DIC;
-
-        $this->ctrl = $DIC['ilCtrl'];
-        $this->lng = $DIC['lng'];
-
-        $this->setId('mmsearch_' . $root_obj_id);
-        parent::__construct($parent_obj, $parent_cmd);
+    public function __construct(
+        protected ilStudyProgrammeMailMemberSearchGUI $parent_gui,
+        protected int $root_obj_id,
+        protected array $records,
+        protected UIFactory $ui_factory,
+        protected Data\Factory $data_factory,
+        protected ilCtrl $ctrl,
+        protected ilLanguage $lng,
+        protected ServerRequestInterface $request,
+        protected ?URLBuilder $url_builder,
+        protected ?URLBuilderToken $row_id_token
+    ) {
         $this->lng->loadLanguageModule('prg');
-        $this->setTitle($this->lng->txt('members'));
-
-        $this->setFormAction($this->ctrl->getFormAction($parent_obj));
-        $this->ctrl->clearParameters($parent_obj);
-
-        $this->setRowTemplate('tpl.mail_member_search_row.html', 'components/ILIAS/StudyProgramme');
-
-        // setup columns
-        $this->addColumn('', '', '1%', true);
-        $this->addColumn($this->lng->txt('login'), 'login', '22%');
-        $this->addColumn($this->lng->txt('name'), 'name', '22%');
-
-        $this->setSelectAllCheckbox('user_ids[]');
-        $this->setShowRowsSelector(true);
-
-        $this->addMultiCommand('sendMailToSelectedUsers', $this->lng->txt('mail_assignments'));
-        $this->addCommandButton('cancel', $this->lng->txt('cancel'));
     }
 
-    /**
-     * @param array $a_set
-     */
-    protected function fillRow(array $a_set): void
+    public function getTable(): DataTable
     {
-        foreach ($a_set as $key => $value) {
-            $this->tpl->setVariable(strtoupper($key), $value);
+        $cf = $this->ui_factory->table()->column();
+
+        return $this->ui_factory->table()->data(
+            $this,
+            $this->lng->txt('members'),
+            [
+                'login' => $cf->text($this->lng->txt('login')),
+                'name' => $cf->text($this->lng->txt('name')),
+            ]
+        )
+            ->withId('mmsearch_' . $this->root_obj_id)
+            ->withActions($this->getActions())
+            ->withOrder($this->data_factory->order('name', Order::ASC))
+            ->withRequest($this->request);
+    }
+
+    protected function getActions(): array
+    {
+        return [
+            self::ACTION_SEND_MAIL => $this->ui_factory->table()->action()->multi(
+                $this->lng->txt('mail_assignments'),
+                $this->url_builder->withURI($this->data_factory->uri(
+                    ILIAS_HTTP_PATH . '/' . $this->ctrl->getLinkTarget($this->parent_gui, 'sendMailToSelectedUsers')
+                )),
+                $this->row_id_token
+            )
+        ];
+    }
+
+    public function getRows(
+        DataRowBuilder $row_builder,
+        array $visible_column_ids,
+        Range $range,
+        Order $order,
+        mixed $additional_viewcontrol_data,
+        mixed $filter_data,
+        mixed $additional_parameters
+    ): Generator {
+        $records = array_slice(
+            $this->sortRecords($this->records, $order),
+            $range->getStart(),
+            $range->getLength()
+        );
+
+        foreach ($records as $record) {
+            yield $row_builder->buildDataRow(
+                (string) $record['user_id'],
+                [
+                    'login' => $record['login'],
+                    'name' => $record['name'],
+                ]
+            );
         }
+    }
+
+    public function getTotalRowCount(
+        mixed $additional_viewcontrol_data,
+        mixed $filter_data,
+        mixed $additional_parameters
+    ): ?int {
+        return count($this->records);
+    }
+
+    protected function sortRecords(array $records, Order $order): array
+    {
+        $field = (string) array_key_first($order->get());
+        $direction = $order->get()[$field] ?? Order::ASC;
+        if (!in_array($field, self::SORTABLE_FIELDS, true)) {
+            return array_values($records);
+        }
+
+        usort(
+            $records,
+            static fn(array $a, array $b): int => strnatcasecmp((string) $a[$field], (string) $b[$field])
+        );
+
+        return $direction === Order::DESC
+            ? array_reverse($records)
+            : $records;
     }
 }

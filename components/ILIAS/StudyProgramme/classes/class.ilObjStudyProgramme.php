@@ -1181,7 +1181,7 @@ class ilObjStudyProgramme extends ilContainer
      */
     public function hasRelevantProgresses(): bool
     {
-        $filter = new ilPRGAssignmentFilter($this->lng);
+        $filter = new ilPRGAssignmentFilter($this->lng, $this->db);
         $filter = $filter->withValues([
             'prg_status_hide_irrelevant' => true
         ]);

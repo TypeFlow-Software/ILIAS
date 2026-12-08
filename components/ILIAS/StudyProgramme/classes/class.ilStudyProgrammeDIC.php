@@ -75,7 +75,8 @@ class ilStudyProgrammeDIC
         };
         $dic['filter.assignment'] = function ($dic) use ($DIC): ilPRGAssignmentFilter {
             return new ilPRGAssignmentFilter(
-                $DIC['lng']
+                $DIC['lng'],
+                $DIC['ilDB']
             );
         };
 
@@ -115,7 +116,11 @@ class ilStudyProgrammeDIC
                  $DIC->refinery(),
                  $dic['permissionhelper'],
                  $prg->getId(),
-                 $dic['PRGMessages']
+                 $dic['PRGMessages'],
+                 $DIC['ui.factory'],
+                 $DIC['ui.renderer'],
+                 $dic['DataFactory'],
+                 $DIC->http()->request()
              );
 
         $dic['PRGMessages'] = static fn($dic): ilPRGMessagePrinter =>
@@ -230,12 +235,13 @@ class ilStudyProgrammeDIC
                 $dic['ilObjStudyProgrammeIndividualPlanGUI'],
                 $dic['PRGMessages'],
                 $dic['DataFactory'],
-                new ilConfirmationGUI(),
+                $DIC->http(),
                 $DIC->http()->wrapper(),
                 $DIC->refinery(),
                 $DIC['ui.factory'],
                 $DIC['ui.renderer'],
                 $DIC->http()->request(),
+                $DIC->uiService(),
             );
         $dic['ilObjStudyProgrammeAutoMembershipsGUI'] = static fn($dic) =>
             new ilObjStudyProgrammeAutoMembershipsGUI(
